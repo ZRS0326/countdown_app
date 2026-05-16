@@ -144,17 +144,31 @@ class EventRepository {
     );
   }
 
-  /// 获取所有数据（用于导出）
+  /// 获取所有数据（用于导出），主事件已嵌套子事件
   Future<List<EventModel>> getAllEventsRaw() async {
     final db = await _db;
     final rows = await db.query('events', orderBy: 'parent_id ASC, sort_order ASC');
     final all = rows.map(EventModel.fromMap).toList();
     final result = <EventModel>[];
-    for (final e in all) {
+
+    for (final e in all.where((e) => e.parentId == null)) {
       final atts = await _getAttachments(e.id);
-      result.add(e.copyWith(attachments: atts));
+      final subs = <EventModel>[];
+      for (final s in all.where((s) => s.parentId == e.id)) {
+        final subAtts = await _getAttachments(s.id);
+        subs.add(s.copyWith(attachments: subAtts));
+      }
+      result.add(e.copyWith(subEvents: subs, attachments: atts));
     }
     return result;
+  }
+
+  /// 按 ID 查询附件
+  Future<AttachmentModel?> getAttachmentById(String id) async {
+    final db = await _db;
+    final rows = await db.query('attachments', where: 'id = ?', whereArgs: [id]);
+    if (rows.isEmpty) return null;
+    return AttachmentModel.fromMap(rows.first);
   }
 
   /// 获取所有事件的 ID 列表（用于导入时判断新增/更新）

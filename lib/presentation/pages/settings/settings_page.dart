@@ -112,7 +112,7 @@ class SettingsPage extends ConsumerWidget {
                 ListTile(
                   leading: const Icon(Icons.info_outline_rounded),
                   title: const Text('版本'),
-                  trailing: Text('1.1.0',
+                  trailing: Text('1.2.0',
                       style: TextStyle(
                           color: Theme.of(context).colorScheme.outline)),
                 ),

@@ -9,6 +9,7 @@ import '../../../data/services/export_service.dart';
 import '../../../data/services/widget_service.dart';
 import '../../providers/event_providers.dart';
 import '../../widgets/countdown_card.dart';
+import '../../widgets/import_diff_dialog.dart';
 import '../event_detail/event_detail_page.dart';
 import '../event_edit/event_edit_page.dart';
 import '../settings/settings_page.dart';
@@ -283,8 +284,6 @@ class _HomePageState extends ConsumerState<HomePage> {
     final messenger = ScaffoldMessenger.of(context);
 
     try {
-      // Android 上使用 FileType.any 避免自定义扩展名在系统文件选择器中不可用的问题
-      // Windows 上仍可使用 FileType.custom + allowedExtensions 过滤
       final isAndroid = Platform.isAndroid;
 
       final result = await FilePicker.platform.pickFiles(
@@ -292,14 +291,13 @@ class _HomePageState extends ConsumerState<HomePage> {
         allowedExtensions: isAndroid ? null : ['cdz'],
         allowMultiple: false,
         lockParentWindow: false,
-        withData: true, // 确保 Android SAF 也能读取文件内容
+        withData: true,
       );
 
       if (result == null || result.files.isEmpty) return;
       final file = result.files.single;
       final filePath = file.path;
 
-      // 扩展名检查（优先用 path，否则用 name）
       final String ext;
       if (filePath != null && filePath.isNotEmpty) {
         ext = filePath.toLowerCase().split('.').last;
@@ -317,14 +315,15 @@ class _HomePageState extends ConsumerState<HomePage> {
       }
 
       if (!mounted) return;
-      messenger.showSnackBar(const SnackBar(content: Text('正在导入，请稍候…')));
+      messenger.showSnackBar(
+          const SnackBar(content: Text('正在分析导入数据…')));
 
-      final ImportResult importResult;
+      // 1. 读取文件字节
+      final List<int> bytes;
       if (filePath != null && filePath.isNotEmpty) {
-        importResult = await ExportService.instance.importFromFile(filePath);
+        bytes = await File(filePath).readAsBytes();
       } else if (file.bytes != null) {
-        // Android SAF 返回的 URI 可能没有本地文件路径，直接通过 bytes 导入
-        importResult = await ExportService.instance.importFromBytes(file.bytes!);
+        bytes = file.bytes!;
       } else {
         messenger.hideCurrentSnackBar();
         messenger.showSnackBar(
@@ -333,8 +332,29 @@ class _HomePageState extends ConsumerState<HomePage> {
         return;
       }
 
+      // 2. 分析差异（不写入数据库）
+      final analysis = await ExportService.instance.analyzeImport(bytes);
+      messenger.hideCurrentSnackBar();
+
+      // 3. 如果有删除项，弹窗让用户确认
+      List<String> idsToDelete = [];
+      if (analysis.hasRemovals && mounted) {
+        final selected = await ImportDiffDialog.show(context, analysis.roots);
+        if (selected == null) return; // 用户点击取消
+        idsToDelete = selected;
+      }
+
+      if (!mounted) return;
+      messenger.showSnackBar(
+          const SnackBar(content: Text('正在执行导入…')));
+
+      // 4. 执行实际导入
+      final importResult = await ExportService.instance.executeImport(
+        analysis,
+        idsToDelete: idsToDelete,
+      );
+
       await ref.read(eventsProvider.notifier).refresh();
-      // 触发全局数据变更信号，使所有事件详情页自动刷新附件/子事件
       ref.read(dataChangeProvider.notifier).state++;
       messenger.hideCurrentSnackBar();
 
@@ -358,6 +378,7 @@ class _HomePageState extends ConsumerState<HomePage> {
         ),
       );
     } catch (e) {
+      messenger.hideCurrentSnackBar();
       messenger.showSnackBar(SnackBar(content: Text('导入失败: $e')));
     }
   }

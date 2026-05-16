@@ -11,7 +11,7 @@ class AppConstants {
   static const String manifestFileName = 'manifest.json';
   static const String backgroundsDir = 'backgrounds';
   static const String attachmentsDir = 'attachments';
-  static const String exportVersion = '1.1';
+  static const String exportVersion = '1.3';
 
   // 附件类型
   static const List<String> imageExtensions = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic'];
