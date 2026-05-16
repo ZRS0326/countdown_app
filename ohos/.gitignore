@@ -15,6 +15,11 @@
 /package-lock.json
 
 **/src/main/resources/rawfile/flutter_assets/
+**/src/main/resources/rawfile/buildinfo.json5
+**/src/main/resources/rawfile/framesconfig.json
 **/libs/**/libapp.so
 **/libs/**/libflutter.so
 **/libs/**/libvmservice_snapshot.so
+
+# Signature files (security sensitive)
+/signature/

@@ -47,3 +47,9 @@ app.*.map.json
 # Generated plugin files
 .flutter-plugins
 *.apk
+
+# Flutter metadata
+.metadata
+
+# Android build output
+/android/build/
