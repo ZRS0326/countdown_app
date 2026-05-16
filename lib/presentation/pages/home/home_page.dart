@@ -1,0 +1,390 @@
+// lib/presentation/pages/home/home_page.dart
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:share_plus/share_plus.dart';
+import '../../../data/services/export_service.dart';
+import '../../../data/services/widget_service.dart';
+import '../../providers/event_providers.dart';
+import '../../widgets/countdown_card.dart';
+import '../event_detail/event_detail_page.dart';
+import '../event_edit/event_edit_page.dart';
+import '../settings/settings_page.dart';
+
+class HomePage extends ConsumerStatefulWidget {
+  const HomePage({super.key});
+
+  @override
+  ConsumerState<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends ConsumerState<HomePage> {
+  @override
+  Widget build(BuildContext context) {
+    final eventsAsync = ref.watch(eventsProvider);
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('倒数日',
+            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 22)),
+        actions: [
+          _SortToggleButton(),
+          IconButton(
+            icon: const Icon(Icons.file_download_outlined),
+            tooltip: '导入数据',
+            onPressed: _importData,
+          ),
+          IconButton(
+            icon: const Icon(Icons.file_upload_outlined),
+            tooltip: '导出数据',
+            onPressed: _exportData,
+          ),
+          IconButton(
+            icon: const Icon(Icons.settings_outlined),
+            tooltip: '设置',
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SettingsPage()),
+            ),
+          ),
+          const SizedBox(width: 4),
+        ],
+      ),
+      body: eventsAsync.when(
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (err, _) => Center(child: Text('加载失败: $err')),
+        data: (events) {
+          if (events.isEmpty) {
+            return _buildEmptyState(context);
+          }
+          return RefreshIndicator(
+            onRefresh: () => ref.read(eventsProvider.notifier).refresh(),
+            child: CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+                  sliver: SliverList.separated(
+                    itemCount: events.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 12),
+                    itemBuilder: (context, index) {
+                      final event = events[index];
+                      return SizedBox(
+                        height: 180,
+                        child: CountdownCard(
+                          event: event,
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  EventDetailPage(eventId: event.id),
+                            ),
+                          ),
+                          onLongPress: () => _showEventMenu(event.id, event.title, event.isPinned, event),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const EventEditPage()),
+        ).then((_) => ref.read(eventsProvider.notifier).refresh()),
+        icon: const Icon(Icons.add_rounded),
+        label: const Text('新建倒数日'),
+      ),
+    );
+  }
+
+  Widget _buildEmptyState(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.event_note_rounded,
+              size: 72,
+              color: Theme.of(context).colorScheme.outlineVariant),
+          const SizedBox(height: 16),
+          Text(
+            '还没有倒数日',
+            style: TextStyle(
+              fontSize: 18,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '点击右下角按钮，开始记录重要的日子',
+            style: TextStyle(
+              fontSize: 14,
+              color: Theme.of(context).colorScheme.outline,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showEventMenu(String id, String title, bool isPinned, dynamic event) {
+    showModalBottomSheet(
+      context: context,
+      useRootNavigator: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+              child: Text(title,
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w600)),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: Icon(isPinned
+                  ? Icons.push_pin_outlined
+                  : Icons.push_pin_rounded),
+              title: Text(isPinned ? '取消置顶' : '置顶'),
+              onTap: () {
+                Navigator.pop(ctx);
+                ref.read(eventsProvider.notifier).togglePin(id, !isPinned);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('编辑'),
+              onTap: () {
+                Navigator.pop(ctx);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                      builder: (_) => EventEditPage(eventId: id)),
+                ).then((_) => ref.read(eventsProvider.notifier).refresh());
+              },
+            ),
+            // 仅 Android 显示"添加到桌面"
+            if (Platform.isAndroid)
+              ListTile(
+                leading: const Icon(Icons.widgets_outlined),
+                title: const Text('添加到桌面'),
+                subtitle: const Text('添加为桌面小组件', style: TextStyle(fontSize: 12)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  WidgetService.instance.updateWidget(event);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('小组件已更新，请从桌面小组件列表添加')),
+                  );
+                },
+              ),
+            ListTile(
+              leading: Icon(Icons.delete_outline_rounded,
+                  color: Theme.of(context).colorScheme.error),
+              title: Text('删除',
+                  style:
+                      TextStyle(color: Theme.of(context).colorScheme.error)),
+              onTap: () {
+                Navigator.pop(ctx);
+                _confirmDelete(id, title);
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmDelete(String id, String title) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('确认删除'),
+        content: Text('删除「$title」后，其子倒数日和所有附件也将被一并删除，此操作不可撤销。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton(
+            style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(context).colorScheme.error),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await ref.read(eventsProvider.notifier).deleteEvent(id);
+    }
+  }
+
+  Future<void> _exportData() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      messenger.showSnackBar(
+          const SnackBar(content: Text('正在导出，请稍候…')));
+      final path = await ExportService.instance.exportAll();
+      messenger.hideCurrentSnackBar();
+      if (!mounted) return;
+
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(Icons.check_circle_rounded, color: Colors.green),
+          title: const Text('导出成功'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('数据备份文件已保存至：'),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: SelectableText(
+                  path,
+                  style: const TextStyle(fontSize: 13, fontFamily: 'monospace'),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('关闭')),
+            FilledButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                Share.shareXFiles([XFile(path)], text: '倒数日数据备份');
+              },
+              icon: const Icon(Icons.share_rounded, size: 18),
+              label: const Text('分享'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('导出失败: $e')));
+    }
+  }
+
+  Future<void> _importData() async {
+    final messenger = ScaffoldMessenger.of(context);
+
+    try {
+      // Android 上使用 FileType.any 避免自定义扩展名在系统文件选择器中不可用的问题
+      // Windows 上仍可使用 FileType.custom + allowedExtensions 过滤
+      final isAndroid = Platform.isAndroid;
+
+      final result = await FilePicker.platform.pickFiles(
+        type: isAndroid ? FileType.any : FileType.custom,
+        allowedExtensions: isAndroid ? null : ['cdz'],
+        allowMultiple: false,
+        lockParentWindow: false,
+        withData: true, // 确保 Android SAF 也能读取文件内容
+      );
+
+      if (result == null || result.files.isEmpty) return;
+      final file = result.files.single;
+      final filePath = file.path;
+
+      // 扩展名检查（优先用 path，否则用 name）
+      final String ext;
+      if (filePath != null && filePath.isNotEmpty) {
+        ext = filePath.toLowerCase().split('.').last;
+      } else if (file.name.contains('.')) {
+        ext = file.name.toLowerCase().split('.').last;
+      } else {
+        ext = '';
+      }
+
+      if (ext != 'cdz') {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('请选择 .cdz 格式的备份文件')),
+        );
+        return;
+      }
+
+      if (!mounted) return;
+      messenger.showSnackBar(const SnackBar(content: Text('正在导入，请稍候…')));
+
+      final ImportResult importResult;
+      if (filePath != null && filePath.isNotEmpty) {
+        importResult = await ExportService.instance.importFromFile(filePath);
+      } else if (file.bytes != null) {
+        // Android SAF 返回的 URI 可能没有本地文件路径，直接通过 bytes 导入
+        importResult = await ExportService.instance.importFromBytes(file.bytes!);
+      } else {
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          const SnackBar(content: Text('无法读取文件内容')),
+        );
+        return;
+      }
+
+      await ref.read(eventsProvider.notifier).refresh();
+      // 触发全局数据变更信号，使所有事件详情页自动刷新附件/子事件
+      ref.read(dataChangeProvider.notifier).state++;
+      messenger.hideCurrentSnackBar();
+
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(Icons.check_circle_rounded, color: Colors.green),
+          title: const Text('导入完成'),
+          content: Text(
+            '新增 ${importResult.eventsImported} 个倒数日，'
+            '更新 ${importResult.eventsUpdated} 个倒数日，'
+            '${importResult.attachmentsImported} 个附件。'
+            '${importResult.errors.isNotEmpty ? "\n\n出现 ${importResult.errors.length} 个错误，部分内容可能未完整导入。" : ""}',
+          ),
+          actions: [
+            FilledButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('确定')),
+          ],
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('导入失败: $e')));
+    }
+  }
+}
+
+class _SortToggleButton extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final sortAsync = ref.watch(homeSortAscendingProvider);
+
+    return sortAsync.when(
+      data: (ascending) => IconButton(
+        icon: Icon(
+          ascending ? Icons.arrow_upward_rounded : Icons.arrow_downward_rounded,
+        ),
+        tooltip: ascending ? '日期由早到晚（过去→未来）' : '日期由晚到早（未来→过去）',
+        onPressed: () async {
+          final newVal = await ref.read(homeSortAscendingProvider.notifier).toggle();
+          ref.read(eventsProvider.notifier).applySort(newVal);
+        },
+      ),
+      loading: () => const SizedBox(
+        width: 20,
+        height: 20,
+        child: CircularProgressIndicator(strokeWidth: 2),
+      ),
+      error: (_, __) => const SizedBox.shrink(),
+    );
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "module description"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "description"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "countdown_app"
+    },
+    {
+      "name": "permission_internet_reason",
+      "value": "用于加载网络资源和同步数据"
+    },
+    {
+      "name": "permission_read_media_reason",
+      "value": "用于读取附件和图片"
+    },
+    {
+      "name": "permission_write_media_reason",
+      "value": "用于保存附件和导出文件"
+    },
+    {
+      "name": "permission_notification_reason",
+      "value": "用于发送倒数日提醒通知"
+    },
+    {
+      "name": "permission_background_reason",
+      "value": "用于后台通知提醒服务"
+    }
+  ]
+}

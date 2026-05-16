@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:padding="0dp">
+
+    <!-- 背景图层（纯色或图片） -->
+    <ImageView
+        android:id="@+id/widget_bg_image"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:contentDescription="background"/>
+
+    <!-- 半透明遮罩层，让文字更清晰 -->
+    <View
+        android:id="@+id/widget_bg_overlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#40000000"/>
+
+    <!-- 内容层 -->
+    <LinearLayout
+        android:id="@+id/widget_content"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:padding="20dp"
+        android:gravity="center">
+
+        <TextView android:id="@+id/widget_title"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="倒数日" android:textColor="#FFFFFF"
+            android:textSize="14sp" android:fontFamily="sans-serif-medium"
+            android:shadowColor="#80000000" android:shadowDx="0" android:shadowDy="1" android:shadowRadius="2"
+            android:maxLines="1" android:ellipsize="end"/>
+
+        <TextView android:id="@+id/widget_days"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="--" android:textColor="#FFFFFF"
+            android:textSize="44sp" android:fontFamily="sans-serif-bold"
+            android:shadowColor="#80000000" android:shadowDx="0" android:shadowDy="1" android:shadowRadius="3"
+            android:layout_marginTop="2dp"/>
+
+        <TextView android:id="@+id/widget_label"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="天后" android:textColor="#DDFFFFFF" android:textSize="13sp"
+            android:fontFamily="sans-serif-medium"/>
+
+        <TextView android:id="@+id/widget_date"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="--" android:textColor="#AAFFFFFF" android:textSize="11sp"
+            android:layout_marginTop="8dp"/>
+
+    </LinearLayout>
+</FrameLayout>
