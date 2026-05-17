@@ -3,138 +3,253 @@ package com.countdown.countdown_app
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
-import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
+import android.graphics.RectF
+import android.net.Uri
+import android.os.Bundle
 import android.widget.RemoteViews
+import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetPlugin
 import java.io.File
 
 class CountdownWidgetReceiver : AppWidgetProvider() {
-    companion object {
-        private const val ACTION_OPEN_EVENT = "com.countdown.countdown_app.OPEN_EVENT"
-    }
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        val widgetData = try { HomeWidgetPlugin.getData(context) } catch (_: Exception) { null }
         for (appWidgetId in appWidgetIds) {
-            updateWidget(context, appWidgetManager, appWidgetId)
+            updateWidget(context, appWidgetManager, appWidgetId, widgetData)
         }
     }
 
-    override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        if (intent.action == ACTION_OPEN_EVENT) {
-            try {
-                val eventId = intent.getStringExtra("event_id") ?: ""
-                val openIntent = Intent(context, MainActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    putExtra("event_id", eventId)
-                }
-                context.startActivity(openIntent)
-            } catch (_: Exception) {
-                // 点击跳转失败时静默处理
-            }
-        }
+    /** 用户调整 widget 大小时系统会回调这里 */
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle?
+    ) {
+        val widgetData = try { HomeWidgetPlugin.getData(context) } catch (_: Exception) { null }
+        updateWidget(context, appWidgetManager, appWidgetId, widgetData)
     }
 
-    @Suppress("DEPRECATION")
-    private fun updateWidget(context: Context, appWidgetManager: AppWidgetManager, appWidgetId: Int) {
-        var views: RemoteViews? = null
+    private fun updateWidget(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        widgetData: android.content.SharedPreferences?
+    ) {
+        val views = RemoteViews(context.packageName, R.layout.countdown_widget_layout)
+
         try {
-            val widgetData = HomeWidgetPlugin.getData(context)
-            val title = widgetData.getString("widget_title", "倒数日") ?: "倒数日"
-            val days = widgetData.getString("widget_days", "--") ?: "--"
-            val label = widgetData.getString("widget_label", "天后") ?: "天后"
-            val date = widgetData.getString("widget_date", "") ?: ""
-            val eventId = widgetData.getString("widget_event_id", "") ?: ""
-            val themeColor = widgetData.getString("widget_theme_color", "#5C6BC0") ?: "#5C6BC0"
-            val bgImagePath = widgetData.getString("widget_bg_image", "") ?: ""
+            val density = context.resources.displayMetrics.density
 
-            views = RemoteViews(context.packageName, R.layout.countdown_widget_layout)
-            views.setTextViewText(R.id.widget_title, title)
-            views.setTextViewText(R.id.widget_days, days)
-            views.setTextViewText(R.id.widget_label, label)
-            views.setTextViewText(R.id.widget_date, date)
+            // 读取系统分配给 widget 的实际尺寸（dp → px）
+            val options = appWidgetManager.getAppWidgetOptions(appWidgetId)
+            var targetWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 180)
+            var targetHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 110)
+            targetWidth = (targetWidth * density).toInt().coerceIn(100, 1200)
+            targetHeight = (targetHeight * density).toInt().coerceIn(60, 1200)
 
-            // 背景处理：优先显示图片，其次显示纯色
-            if (bgImagePath.isNotEmpty()) {
-                val bgImageFile = File(bgImagePath)
-                if (bgImageFile.exists() && bgImageFile.isFile) {
-                    try {
-                        val bitmap = BitmapFactory.decodeFile(bgImageFile.absolutePath)
-                        if (bitmap != null) {
-                            views.setImageViewBitmap(R.id.widget_bg_image, bitmap)
-                            views.setViewVisibility(R.id.widget_bg_image, android.view.View.VISIBLE)
-                            views.setViewVisibility(R.id.widget_bg_overlay, android.view.View.VISIBLE)
-                            views.setInt(R.id.widget_root, "setBackgroundColor", Color.TRANSPARENT)
-                        } else {
-                            applyColorBackground(views, themeColor)
-                        }
-                    } catch (_: Exception) {
-                        applyColorBackground(views, themeColor)
-                    }
-                } else {
-                    applyColorBackground(views, themeColor)
-                }
-            } else {
-                applyColorBackground(views, themeColor)
-            }
+            val title = widgetData?.getString("widget_title", "倒数日") ?: "倒数日"
+            val days = widgetData?.getString("widget_days", "--") ?: "--"
+            val label = widgetData?.getString("widget_label", "天后") ?: "天后"
+            val date = widgetData?.getString("widget_date", "") ?: ""
+            val eventId = widgetData?.getString("widget_event_id", "") ?: ""
+            val themeColor = widgetData?.getString("widget_theme_color", "#5C6BC0") ?: "#5C6BC0"
+            val bgImagePath = widgetData?.getString("widget_bg_image", "") ?: ""
 
-            // 点击整个卡片跳转到对应倒数日详情
-            val clickIntent = Intent(context, CountdownWidgetReceiver::class.java).apply {
-                action = ACTION_OPEN_EVENT
-                putExtra("event_id", eventId)
-            }
-            val pendingIntent = android.app.PendingIntent.getBroadcast(
+            val radiusPx = 16f * density
+
+            // 点击跳转
+            val uri = if (eventId.isNotEmpty()) Uri.parse("countdown://event?event_id=$eventId") else null
+            val pendingIntent = HomeWidgetLaunchIntent.getActivity(
                 context,
-                appWidgetId,
-                clickIntent,
-                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+                MainActivity::class.java,
+                uri
             )
             views.setOnClickPendingIntent(R.id.widget_root, pendingIntent)
 
-        } catch (e: Exception) {
-            // 任何异常都生成一个默认的 RemoteViews，避免系统报错
+            // 把整张 widget 渲染成一张 Bitmap（背景+文字全部在内）
+            val widgetBitmap = renderWidgetBitmap(
+                context,
+                targetWidth,
+                targetHeight,
+                radiusPx,
+                title,
+                days,
+                label,
+                date,
+                themeColor,
+                bgImagePath,
+                density
+            )
+            views.setImageViewBitmap(R.id.widget_canvas, widgetBitmap)
+
+        } catch (_: Exception) {
+            // 兜底：万一渲染失败，显示一张纯色圆角背景
+            val density = context.resources.displayMetrics.density
+            val w = (180 * density).toInt().coerceIn(100, 500)
+            val h = (110 * density).toInt().coerceIn(60, 320)
+            val fallback = createRoundedColorBitmap(w, h, Color.parseColor("#5C6BC0"), 16f * density)
+            views.setImageViewBitmap(R.id.widget_canvas, fallback)
+        }
+
+        appWidgetManager.updateAppWidget(appWidgetId, views)
+    }
+
+    /** 将整张 widget 渲染为 Bitmap：背景（照片/主题色）+ 文字，一次性画好 */
+    private fun renderWidgetBitmap(
+        context: Context,
+        width: Int,
+        height: Int,
+        radiusPx: Float,
+        title: String,
+        days: String,
+        label: String,
+        date: String,
+        themeColor: String,
+        bgImagePath: String,
+        density: Float
+    ): Bitmap {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val rect = RectF(0f, 0f, width.toFloat(), height.toFloat())
+
+        // 1. 绘制背景（照片优先，否则主题色）
+        var usedPhoto = false
+        if (bgImagePath.isNotEmpty() && !bgImagePath.startsWith("content:")) {
             try {
-                views = createDefaultViews(context)
+                val file = File(bgImagePath)
+                if (file.exists() && file.canRead() && file.length() > 0) {
+                    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(bgImagePath, opts)
+                    if (opts.outWidth > 0 && opts.outHeight > 0) {
+                        opts.inSampleSize = calculateInSampleSize(opts, width, height)
+                        opts.inJustDecodeBounds = false
+                        opts.inPreferredConfig = Bitmap.Config.ARGB_8888
+                        val src = BitmapFactory.decodeFile(bgImagePath, opts)
+                        if (src != null) {
+                            drawRoundedPhoto(canvas, src, width, height, radiusPx)
+                            if (src != bitmap) src.recycle()
+                            usedPhoto = true
+                        }
+                    }
+                }
             } catch (_: Exception) {
-                // 如果连默认视图都创建失败，彻底放弃
-                return
+                // 照片失败，回退纯色
             }
         }
 
-        // 确保无论成功还是异常，都调用 updateAppWidget
-        try {
-            appWidgetManager.updateAppWidget(appWidgetId, views)
-        } catch (_: Exception) {
-            // 系统更新失败，静默处理
+        if (!usedPhoto) {
+            val color = try { Color.parseColor(themeColor) } catch (_: Exception) { Color.parseColor("#5C6BC0") }
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+            canvas.drawRoundRect(rect, radiusPx, radiusPx, paint)
         }
+
+        // 2. 绘制文字（垂直居中，分层排布）
+        val padding = (16 * density)
+        val centerX = width / 2f
+
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textAlign = Paint.Align.CENTER
+        }
+
+        // 标题（上方）
+        paint.textSize = 14f * density
+        paint.isFakeBoldText = false
+        val titleY = padding + paint.textSize
+        canvas.drawText(title, centerX, titleY, paint)
+
+        // 天数（中间主视觉）
+        paint.textSize = 40f * density
+        paint.isFakeBoldText = true
+        val daysBounds = Rect()
+        paint.getTextBounds(days, 0, days.length, daysBounds)
+        val daysHeight = daysBounds.height()
+        val daysY = height / 2f + daysHeight / 2f - paint.descent() * 0.3f
+        canvas.drawText(days, centerX, daysY, paint)
+
+        // 标签（天数下方）
+        paint.textSize = 12f * density
+        paint.isFakeBoldText = false
+        val labelY = daysY + paint.textSize * 1.6f
+        canvas.drawText(label, centerX, labelY, paint)
+
+        // 日期（底部）
+        paint.textSize = 10f * density
+        val dateY = height - padding
+        canvas.drawText(date, centerX, dateY, paint)
+
+        return bitmap
     }
 
-    private fun createDefaultViews(context: Context): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.countdown_widget_layout)
-        views.setTextViewText(R.id.widget_title, "倒数日")
-        views.setTextViewText(R.id.widget_days, "--")
-        views.setTextViewText(R.id.widget_label, "天后")
-        views.setTextViewText(R.id.widget_date, "")
-        views.setViewVisibility(R.id.widget_bg_image, android.view.View.GONE)
-        views.setViewVisibility(R.id.widget_bg_overlay, android.view.View.GONE)
-        views.setInt(R.id.widget_root, "setBackgroundColor", Color.parseColor("#5C6BC0"))
-        return views
+    /** 把照片以 centerCrop 方式填满，并裁剪为圆角 */
+    private fun drawRoundedPhoto(
+        canvas: Canvas,
+        src: Bitmap,
+        width: Int,
+        height: Int,
+        radiusPx: Float
+    ) {
+        val rect = RectF(0f, 0f, width.toFloat(), height.toFloat())
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
+
+        // 先画圆角矩形遮罩
+        paint.color = Color.WHITE
+        canvas.drawRoundRect(rect, radiusPx, radiusPx, paint)
+
+        // 再用 SRC_IN 只保留遮罩范围内的照片内容
+        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+
+        val scale: Float
+        val dx: Float
+        val dy: Float
+        if (src.width * height > width * src.height) {
+            scale = height.toFloat() / src.height.toFloat()
+            dx = (width - src.width * scale) * 0.5f
+            dy = 0f
+        } else {
+            scale = width.toFloat() / src.width.toFloat()
+            dx = 0f
+            dy = (height - src.height * scale) * 0.5f
+        }
+        val matrix = Matrix().apply {
+            setScale(scale, scale)
+            postTranslate(dx, dy)
+        }
+        canvas.drawBitmap(src, matrix, paint)
+        paint.xfermode = null
     }
 
-    private fun applyColorBackground(views: RemoteViews, themeColor: String) {
-        try {
-            val color = Color.parseColor(themeColor)
-            views.setInt(R.id.widget_root, "setBackgroundColor", color)
-            views.setViewVisibility(R.id.widget_bg_image, android.view.View.GONE)
-            views.setViewVisibility(R.id.widget_bg_overlay, android.view.View.GONE)
-        } catch (_: Exception) {
-            try {
-                views.setInt(R.id.widget_root, "setBackgroundColor", Color.parseColor("#5C6BC0"))
-                views.setViewVisibility(R.id.widget_bg_image, android.view.View.GONE)
-                views.setViewVisibility(R.id.widget_bg_overlay, android.view.View.GONE)
-            } catch (_: Exception) {}
+    private fun createRoundedColorBitmap(width: Int, height: Int, color: Int, radiusPx: Float): Bitmap {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
+        val rect = RectF(0f, 0f, width.toFloat(), height.toFloat())
+        canvas.drawRoundRect(rect, radiusPx, radiusPx, paint)
+        return bitmap
+    }
+
+    private fun calculateInSampleSize(options: BitmapFactory.Options, reqWidth: Int, reqHeight: Int): Int {
+        val height = options.outHeight
+        val width = options.outWidth
+        var inSampleSize = 1
+        if (height > reqHeight || width > reqWidth) {
+            val halfHeight = height / 2
+            val halfWidth = width / 2
+            while ((halfHeight / inSampleSize) >= reqHeight && (halfWidth / inSampleSize) >= reqWidth) {
+                inSampleSize *= 2
+            }
         }
+        return inSampleSize
     }
 }

@@ -1,4 +1,5 @@
 // lib/app.dart
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/theme/app_theme.dart';
@@ -15,19 +16,55 @@ class CountdownApp extends ConsumerStatefulWidget {
 }
 
 class _CountdownAppState extends ConsumerState<CountdownApp> {
-  String? _pendingEventId;
+  StreamSubscription<String?>? _widgetClickSub;
 
   @override
   void initState() {
     super.initState();
     _checkWidgetLaunch();
+    _listenWidgetClicks();
   }
 
+  @override
+  void dispose() {
+    _widgetClickSub?.cancel();
+    super.dispose();
+  }
+
+  /// 冷启动时从 widget 获取目标事件 ID，首帧完成后 push 到详情页，
+  /// 确保导航栈始终是 HomePage -> EventDetailPage，返回时回到主页。
   Future<void> _checkWidgetLaunch() async {
     final eventId = await WidgetClickService.getInitialEventId();
     if (eventId != null && eventId.isNotEmpty && mounted) {
-      setState(() => _pendingEventId = eventId);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => EventDetailPage(eventId: eventId),
+          ),
+        );
+      });
     }
+  }
+
+  void _listenWidgetClicks() {
+    _widgetClickSub = WidgetClickService.widgetClickedStream.listen((eventId) {
+      if (eventId != null && eventId.isNotEmpty && mounted) {
+        _navigateToEvent(eventId);
+      }
+    });
+  }
+
+  /// App 已运行时收到 widget 点击：清空旧栈，回到主页后再 push 详情页
+  void _navigateToEvent(String eventId) {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    navigator.pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const HomePage()),
+      (route) => false,
+    );
+    navigator.push(
+      MaterialPageRoute(builder: (_) => EventDetailPage(eventId: eventId)),
+    );
   }
 
   @override
@@ -45,9 +82,7 @@ class _CountdownAppState extends ConsumerState<CountdownApp> {
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
       themeMode: themeMode,
-      home: _pendingEventId != null
-          ? EventDetailPage(eventId: _pendingEventId!)
-          : const HomePage(),
+      home: const HomePage(),
     );
   }
 }
