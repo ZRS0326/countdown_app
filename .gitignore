@@ -53,3 +53,6 @@ app.*.map.json
 
 # Android build output
 /android/build/
+node_modules/
+dist/
+src-tauri/

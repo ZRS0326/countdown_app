@@ -142,6 +142,88 @@ class ExportService {
     return outPath;
   }
 
+  /// 导出所有数据为字节数组（用于云端同步，不写本地文件）
+  Future<List<int>> exportAllToBytes() async {
+    final events = await _repo.getAllEventsRaw();
+
+    final archive = Archive();
+    final eventsJson = <Map<String, dynamic>>[];
+
+    for (final event in events) {
+      String? relativeBgPath;
+
+      if (event.backgroundImagePath != null) {
+        final bgFile = File(event.backgroundImagePath!);
+        if (await bgFile.exists()) {
+          final ext = p.extension(event.backgroundImagePath!);
+          relativeBgPath = '${AppConstants.backgroundsDir}/${event.id}$ext';
+          final bytes = await bgFile.readAsBytes();
+          archive.addFile(ArchiveFile(relativeBgPath, bytes.length, bytes));
+        }
+      }
+
+      final attJsonList = <Map<String, dynamic>>[];
+      for (final att in event.attachments) {
+        final attFile = File(att.filePath);
+        if (await attFile.exists()) {
+          final ext = p.extension(att.filePath);
+          final relativePath = '${AppConstants.attachmentsDir}/${att.id}$ext';
+          final bytes = await attFile.readAsBytes();
+          archive.addFile(ArchiveFile(relativePath, bytes.length, bytes));
+          attJsonList.add(att.toExportJson(relativePath));
+        } else {
+          attJsonList.add(att.toExportJson(att.filePath));
+        }
+      }
+
+      final subJsonList = <Map<String, dynamic>>[];
+      for (final sub in event.subEvents) {
+        String? subRelativeBgPath;
+        if (sub.backgroundImagePath != null) {
+          final bgFile = File(sub.backgroundImagePath!);
+          if (await bgFile.exists()) {
+            final ext = p.extension(sub.backgroundImagePath!);
+            subRelativeBgPath = '${AppConstants.backgroundsDir}/${sub.id}$ext';
+            final bytes = await bgFile.readAsBytes();
+            archive.addFile(ArchiveFile(subRelativeBgPath, bytes.length, bytes));
+          }
+        }
+        final subAttJsonList = <Map<String, dynamic>>[];
+        for (final att in sub.attachments) {
+          final attFile = File(att.filePath);
+          if (await attFile.exists()) {
+            final ext = p.extension(att.filePath);
+            final relativePath = '${AppConstants.attachmentsDir}/${att.id}$ext';
+            final bytes = await attFile.readAsBytes();
+            archive.addFile(ArchiveFile(relativePath, bytes.length, bytes));
+            subAttJsonList.add(att.toExportJson(relativePath));
+          }
+        }
+        final subJson = sub.toExportJson(relativeBgPath: subRelativeBgPath);
+        subJson['attachments'] = subAttJsonList;
+        subJsonList.add(subJson);
+      }
+
+      final eventJson = event.toExportJson(relativeBgPath: relativeBgPath);
+      eventJson['attachments'] = attJsonList;
+      eventJson['sub_events'] = subJsonList;
+      eventsJson.add(eventJson);
+    }
+
+    final manifest = {
+      'version': AppConstants.exportVersion,
+      'export_time': DateTime.now().toIso8601String(),
+      'app_name': 'CountdownDay',
+      'data': {'events': eventsJson},
+    };
+    final manifestBytes = utf8.encode(jsonEncode(manifest));
+    archive.addFile(ArchiveFile(
+        AppConstants.manifestFileName, manifestBytes.length, manifestBytes));
+
+    final encoder = ZipEncoder();
+    return encoder.encode(archive)!;
+  }
+
   // ── 导入 ──────────────────────────────────────────────────────────────────
 
   /// 从 .cdz 文件导入数据（基于 ID 合并：相同 ID 则覆盖，新增 ID 则插入）
@@ -503,6 +585,6 @@ class ExportService {
   }
 
   bool _isSupportedVersion(String version) {
-    return version == '1.0' || version == '1.1' || version == '1.2';
+    return version == '1.0' || version == '1.1' || version == '1.2' || version == '1.3';
   }
 }

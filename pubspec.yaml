@@ -47,6 +47,11 @@ dependencies:
   # Android 桌面小组件
   home_widget: ^0.6.0
 
+  # 云端同步
+  http: ^1.2.0
+  crypto: ^3.0.3
+  encrypt: ^5.0.3
+
   cupertino_icons: ^1.0.8
 
 dev_dependencies:

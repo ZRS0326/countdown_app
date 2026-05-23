@@ -19,6 +19,8 @@ import android.widget.RemoteViews
 import es.antonborri.home_widget.HomeWidgetLaunchIntent
 import es.antonborri.home_widget.HomeWidgetPlugin
 import java.io.File
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 
 class CountdownWidgetReceiver : AppWidgetProvider() {
 
@@ -59,12 +61,29 @@ class CountdownWidgetReceiver : AppWidgetProvider() {
             targetHeight = (targetHeight * density).toInt().coerceIn(60, 1200)
 
             val title = widgetData?.getString("widget_title", "倒数日") ?: "倒数日"
-            val days = widgetData?.getString("widget_days", "--") ?: "--"
-            val label = widgetData?.getString("widget_label", "天后") ?: "天后"
             val date = widgetData?.getString("widget_date", "") ?: ""
             val eventId = widgetData?.getString("widget_event_id", "") ?: ""
             val themeColor = widgetData?.getString("widget_theme_color", "#5C6BC0") ?: "#5C6BC0"
             val bgImagePath = widgetData?.getString("widget_bg_image", "") ?: ""
+
+            // 实时计算天数：从 widget_target_date 计算，不用 Flutter 缓存的静态值
+            val targetDateStr = widgetData?.getString("widget_target_date", "") ?: ""
+            var days: String = widgetData?.getString("widget_days", "--") ?: "--"
+            var label: String = widgetData?.getString("widget_label", "天后") ?: "天后"
+            if (targetDateStr.isNotEmpty()) {
+                try {
+                    val targetDate = LocalDate.parse(targetDateStr)
+                    val today = LocalDate.now()
+                    val diff = ChronoUnit.DAYS.between(today, targetDate).toInt()
+                    when {
+                        diff == 0 -> { days = "今天"; label = "" }
+                        diff > 0 -> { days = "$diff"; label = "天后" }
+                        else -> { days = "${-diff}"; label = "天前" }
+                    }
+                } catch (_: Exception) {
+                    // 解析失败，保持默认值
+                }
+            }
 
             val radiusPx = 16f * density
 
@@ -164,13 +183,13 @@ class CountdownWidgetReceiver : AppWidgetProvider() {
         }
 
         // 标题（上方）
-        paint.textSize = 14f * density
+        paint.textSize = 16f * density
         paint.isFakeBoldText = false
         val titleY = padding + paint.textSize
         canvas.drawText(title, centerX, titleY, paint)
 
         // 天数（中间主视觉）
-        paint.textSize = 40f * density
+        paint.textSize = 52f * density
         paint.isFakeBoldText = true
         val daysBounds = Rect()
         paint.getTextBounds(days, 0, days.length, daysBounds)
@@ -179,13 +198,13 @@ class CountdownWidgetReceiver : AppWidgetProvider() {
         canvas.drawText(days, centerX, daysY, paint)
 
         // 标签（天数下方）
-        paint.textSize = 12f * density
+        paint.textSize = 18f * density
         paint.isFakeBoldText = false
         val labelY = daysY + paint.textSize * 1.6f
         canvas.drawText(label, centerX, labelY, paint)
 
         // 日期（底部）
-        paint.textSize = 10f * density
+        paint.textSize = 16f * density
         val dateY = height - padding
         canvas.drawText(date, centerX, dateY, paint)
 

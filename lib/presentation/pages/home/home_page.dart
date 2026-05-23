@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../../data/services/export_service.dart';
+import '../../../data/services/cloud_sync_service.dart';
 import '../../../data/services/widget_service.dart';
 import '../../providers/event_providers.dart';
 import '../../widgets/countdown_card.dart';
@@ -30,25 +31,51 @@ class _HomePageState extends ConsumerState<HomePage> {
       appBar: AppBar(
         title: const Text('倒数日',
             style: TextStyle(fontWeight: FontWeight.w600, fontSize: 22)),
+        titleSpacing: 12,
         actions: [
           _SortToggleButton(),
           IconButton(
-            icon: const Icon(Icons.file_download_outlined),
+            icon: const Icon(Icons.file_download_outlined, size: 20),
             tooltip: '导入数据',
             onPressed: _importData,
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
           ),
           IconButton(
-            icon: const Icon(Icons.file_upload_outlined),
+            icon: const Icon(Icons.file_upload_outlined, size: 20),
             tooltip: '导出数据',
             onPressed: _exportData,
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
           ),
           IconButton(
-            icon: const Icon(Icons.settings_outlined),
+            icon: const Icon(Icons.cloud_upload_outlined, size: 20),
+            tooltip: '上传到云端',
+            onPressed: _cloudUpload,
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+          ),
+          IconButton(
+            icon: const Icon(Icons.cloud_download_outlined, size: 20),
+            tooltip: '从云端下载',
+            onPressed: _cloudDownload,
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+          ),
+          IconButton(
+            icon: const Icon(Icons.settings_outlined, size: 20),
             tooltip: '设置',
             onPressed: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => const SettingsPage()),
             ),
+            visualDensity: VisualDensity.compact,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
           ),
           const SizedBox(width: 4),
         ],
@@ -381,6 +408,174 @@ class _HomePageState extends ConsumerState<HomePage> {
       messenger.hideCurrentSnackBar();
       messenger.showSnackBar(SnackBar(content: Text('导入失败: $e')));
     }
+  }
+
+  Future<void> _cloudUpload() async {
+    final result = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (ctx) => _CloudSyncDialog(isUpload: true),
+    );
+    if (result == null) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(const SnackBar(content: Text('正在上传到云端…'), duration: Duration(minutes: 5)));
+
+    final syncResult = await CloudSyncService.instance.upload(
+      result['password']!,
+      result['syncId']!,
+    );
+
+    messenger.hideCurrentSnackBar();
+    if (!mounted) return;
+    messenger.showSnackBar(SnackBar(
+      content: Text(syncResult.message),
+      backgroundColor: syncResult.success ? Colors.green : Colors.red,
+    ));
+  }
+
+  Future<void> _cloudDownload() async {
+    final result = await showDialog<Map<String, String>>(
+      context: context,
+      builder: (ctx) => _CloudSyncDialog(isUpload: false),
+    );
+    if (result == null) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(const SnackBar(content: Text('正在从云端下载…'), duration: Duration(minutes: 5)));
+
+    // 1. 下载并解密
+    final downloadData = await CloudSyncService.instance.downloadBytes(
+      result['password']!,
+      result['syncId']!,
+    );
+
+    messenger.hideCurrentSnackBar();
+    if (!mounted) return;
+
+    if (!downloadData.success) {
+      messenger.showSnackBar(SnackBar(
+        content: Text(downloadData.error!),
+        backgroundColor: Colors.red,
+      ));
+      return;
+    }
+
+    // 2. 分析差异（和本地导入一样的逻辑）
+    messenger.showSnackBar(const SnackBar(content: Text('正在分析数据…')));
+    final analysis = await ExportService.instance.analyzeImport(downloadData.bytes!);
+    messenger.hideCurrentSnackBar();
+
+    // 3. 如果有删除项，弹窗让用户确认
+    List<String> idsToDelete = [];
+    if (analysis.hasRemovals && mounted) {
+      final selected = await ImportDiffDialog.show(context, analysis.roots);
+      if (selected == null) return; // 用户取消
+      idsToDelete = selected;
+    }
+
+    if (!mounted) return;
+    messenger.showSnackBar(const SnackBar(content: Text('正在执行导入…')));
+
+    // 4. 执行实际导入
+    final importResult = await ExportService.instance.executeImport(
+      analysis,
+      idsToDelete: idsToDelete,
+    );
+
+    await ref.read(eventsProvider.notifier).refresh();
+    ref.read(dataChangeProvider.notifier).state++;
+    messenger.hideCurrentSnackBar();
+
+    if (!mounted) return;
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.check_circle_rounded, color: Colors.green),
+        title: const Text('云端下载完成'),
+        content: Text(
+          '新增 ${importResult.eventsImported} 个倒数日，'
+          '更新 ${importResult.eventsUpdated} 个倒数日，'
+          '${importResult.attachmentsImported} 个附件。'
+          '${importResult.errors.isNotEmpty ? "\n\n出现 ${importResult.errors.length} 个错误。" : ""}',
+        ),
+        actions: [
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('确定')),
+        ],
+      ),
+    );
+  }
+}
+
+/// 云端同步弹窗（输入同步ID和密码）
+class _CloudSyncDialog extends StatefulWidget {
+  final bool isUpload;
+  const _CloudSyncDialog({required this.isUpload});
+
+  @override
+  State<_CloudSyncDialog> createState() => _CloudSyncDialogState();
+}
+
+class _CloudSyncDialogState extends State<_CloudSyncDialog> {
+  final _syncIdController = TextEditingController();
+  final _passwordController = TextEditingController();
+
+  @override
+  void dispose() {
+    _syncIdController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.isUpload ? '上传到云端' : '从云端下载'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _syncIdController,
+            decoration: const InputDecoration(
+              labelText: '同步ID',
+              hintText: '自定义标识，如：myphone',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _passwordController,
+            obscureText: true,
+            decoration: InputDecoration(
+              labelText: '密码',
+              hintText: widget.isUpload ? '设置加密密码' : '输入解密密码',
+              border: const OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () {
+            final syncId = _syncIdController.text.trim();
+            final password = _passwordController.text;
+            if (syncId.isEmpty || password.isEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('请填写同步ID和密码')),
+              );
+              return;
+            }
+            Navigator.pop(context, {'syncId': syncId, 'password': password});
+          },
+          child: Text(widget.isUpload ? '上传' : '下载'),
+        ),
+      ],
+    );
   }
 }
 

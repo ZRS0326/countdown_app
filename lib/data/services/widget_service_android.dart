@@ -46,6 +46,10 @@ class WidgetService implements IWidgetService {
       await HomeWidget.saveWidgetData<String>(
           'widget_bg_image',
           event.backgroundImagePath ?? '');
+      // 保存目标日期原始值，供 Android 端 onUpdate 实时计算天数
+      await HomeWidget.saveWidgetData<String>(
+          'widget_target_date',
+          event.targetDate.toIso8601String().substring(0, 10));
 
       // 同时保存到 Flutter 默认 SharedPreferences 以确保兼容性
       await HomeWidget.saveWidgetData<String>('appWidgetCount', '1');
